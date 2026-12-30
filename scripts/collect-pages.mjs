@@ -27,6 +27,13 @@ export function prioritizeNpayDetails(active,limit=500,priorityIds=[]){
 }
 export async function collectPages({key=process.env.BIZINFO_API_KEY,root='.work/data',cacheRoot='.catalog-cache',detailLimit=Number(process.env.DETAIL_LIMIT||500),detailPriorityIds=String(process.env.DETAIL_PRIORITY_IDS||'').split(',').map(s=>s.trim()).filter(Boolean),pdfLimit=Number(process.env.PDF_LIMIT||40)}={}){
   let previous;try{previous=await readSnapshot(join(cacheRoot,'data'));}catch{previous=await readSnapshot('public/data');}
+  // Cache only the prior public snapshot for the editor's first comparison.
+  try {
+    if(!(await stat(join(cacheRoot,'cafe-v1.gz')).catch(()=>null))){
+      const {seedCafe}=await import('./cafe-feed.mjs');
+      await seedCafe(cacheRoot,previous);
+    }
+  }catch(e){console.warn('카페 비교 초기화 보류',e.message)}
   const previousRoot=await stat(join(cacheRoot,'data',previous.manifest.version)).then(()=>join(cacheRoot,'data')).catch(()=>join('public','data'));
   await rm(root,{recursive:true,force:true});
   await mkdir(root,{recursive:true});await cp(join('public','data','pdf'),join(root,'pdf'),{recursive:true,force:true}).catch(()=>{});

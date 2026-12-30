@@ -15,3 +15,12 @@ const html=await readFile(join(out,'index.html'),'utf8');if(!html.includes('./ap
 if(!html.includes('https://policyfundfinder.designboard.net/icon-512.png')||html.includes('https://policyfundfinder.designboard.net/public/icon-512.png'))throw Error('Pages social image path invalid');
 for(const file of ['robots.txt','sitemap.xml','google3963d25075aa9810.html'])await readFile(join(out,file),'utf8');
 console.log('GitHub Pages build verified',JSON.stringify({...result,version:manifest.version}));
+
+// A cafe-only failure must never roll back an otherwise healthy public catalog.
+try {
+  const {buildCafe}=await import('./cafe-feed.mjs');
+  await buildCafe(join(out,'data'),manifest);
+} catch(error) {
+  console.warn('::warning::카페 원고 보류',error.message);
+  await writeFile(join(out,'data','cafe.json'),JSON.stringify({schema:1,version:manifest.version,error:'원고 생성 오류로 보류',events:[]}));
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>카페 원고 관리 · 지원한눈</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f4;color:#122e29;font:16px/1.6 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:940px;margin:auto;padding:24px 16px 60px}header,nav,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}
+h1{font-size:clamp(24px,5vw,34px);letter-spacing:-1px;margin:15px 0 6px}p{margin:6px 0 12px}a{color:#006455}
+button,select,input,textarea,.file{font:inherit;color:inherit;min-height:44px;max-width:100%;min-width:0;border-radius:10px;padding:9px 12px;border:1px solid #aac6be;background:white}
+button,.file,summary{cursor:pointer}button:hover,.file:hover{border-color:#005849}button[aria-pressed=true],.save{color:white;background:#005849}
+button:disabled{opacity:.54;cursor:default}input[type=search],input[type=url]{flex:1 1 220px}input[type=checkbox]{vertical-align:middle;min-height:0;width:20px;height:20px}
+nav{margin:16px 0}details,article{padding:15px 18px;border:1px solid #dce6de;border-radius:14px;background:white;margin:10px 0}
+summary{font-weight:650}small{display:block;color:#43685e;font-size:14px}textarea{width:100%;resize:vertical;margin:8px 0;display:block;line-height:1.6}
+aside{background:#e2f2e9;padding:14px;border-radius:12px;margin:16px 0}aside.warn,.warn{background:#fff2cf;padding:10px;border-radius:10px}
+#toast:not(:empty){position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#103e34;color:white;border-radius:12px;padding:10px;width:max-content;max-width:92%;z-index:2}
+[hidden]{display:none!important}label{display:block;margin:12px 0}.minor{font-size:14px}#reset{white-space:nowrap}
+</style>
+<main>
+<header><a href="/">지원한눈 홈</a><a target="_blank" rel="noopener" href="https://cafe.naver.com/jiwonhannun">네이버 카페 열기 ↗</a></header>
+<h1>카페 원고 관리</h1>
+<p>자료를 확인하고 원고를 복사한 뒤 카페에 직접 등록하세요. 게시글 주소를 기록하면 같은 원고가 대기 목록에서 빠집니다.</p>
+<aside id="health" role="status">수집 결과를 확인하고 있습니다.</aside>
+<nav><button id="queue" aria-pressed="true">검수 대기</button><button id="history" aria-pressed="false">발행 이력</button><button id="refresh">새로고침</button></nav>
+<div class="row"><select id="kind" aria-label="유형"><option value="">전체 유형</option></select><input id="q" type="search" placeholder="사업명·지역·기관 검색" aria-label="검색"></div>
+<p id="count" class="minor"></p>
+<div id="items"></div><button id="more" hidden>더 보기</button>
+<details><summary>이력 백업과 복원</summary>
+<p>발행 이력은 이 기기의 현재 브라우저에만 저장됩니다. 한 브라우저를 기준으로 운영하고 기기를 바꾸거나 사이트 데이터를 지우기 전 백업하세요. 복원하면 기존 이력에 합칩니다.</p>
+<div class="row"><button id="export">JSON 백업</button><label class="file">파일에서 복원<input hidden type="file" id="import" accept=".json,application/json"></label></div></details>
+<small>공개 공고에서 만든 초안입니다. 원문과 신청자 기준 기한을 확인하기 전에는 발행하지 마세요. 카페 회원 정보와 로그인 정보는 사용하지 않습니다.</small>
+<div id="toast" role="status"></div>
+</main>
+<script type="module" src="./editor.js"></script>
+</html>
