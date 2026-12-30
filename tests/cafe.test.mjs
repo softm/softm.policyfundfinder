@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {computeFeed,buildCafe,seedCafe} from '../scripts/cafe-feed.mjs';
+import {exportCatalog,readSnapshot,verifyCatalog} from '../scripts/static-catalog.mjs';
+import {articleURL,record,restore,sourceHealth} from '../public/cafe/model.js';
+const p={id:'PBLN_1',title:'충남 스마트팜',agency:'도청',region:'충남',type:'교육',sourceProvider:'bizinfo',
+  periodText:'접수 공고',end:'2027-01-08',sourceUrl:'https://www.bizinfo.go.kr/',target:'농업인',benefit:'교육',attachments:[]};
+const q={...p,id:'NPAY_2',title:'경기 시설',sourceProvider:'npay',sourceActive:true,detailAvailable:true};
+const at=d=>new Date('2027-01-0'+d+'T08:00:00+09:00');
+const status=d=>({lastRun:{status:'success'},lastSuccess:at(d).toISOString(),bizinfoLastSuccess:at(d).toISOString()});
+const run=(programs,prev,d=2,aliases={})=>computeFeed({version:'v'+d,aliases,status:{...status(d),count:programs.length}},programs,prev,at(d));
+const start=run([p],null,1).state;
+const events=(a,b=start,d=2,aliases)=>run(a,b,d,aliases).feed.events;
+test('first boot does not replay historic catalog',()=>assert.deepEqual(start.feed.events,[]));
+test('source failure, stale dates and future records hold drafts',()=>{
+  for(const s of [status(1),status(3),{...status(2),bizinfoError:'cache'},{...status(2),bizinfoLastSuccess:null}]){
+    assert.ok(sourceHealth(s,at(2)));
+    const r=computeFeed({version:'v2',status:s},[q],start,at(2));
+    assert.equal(r.state,undefined);assert.equal(r.feed.events.length,0);
+  }
+});
+test('KST midnight and exact collection time',()=>{
+  assert.equal(sourceHealth(status(1),at(1)),'');
+  assert.ok(sourceHealth(status(1),new Date('2027-01-01T15:00:00Z')));
+});
+test('new and retained draft share one event and canonical link',()=>{
+  const b=run([p,q],start),c=run([p,q],b.state,3);
+  const [e]=b.feed.events;assert.equal(e.type,'신규');assert.match(e.body,/notice=NPAY_2/);
+  assert.equal(c.feed.events[0].id,e.id);
+  assert.deepEqual(run([p,q],b.state).feed,b.feed);
+});
+test('official source without sourceActive and refreshed timestamps',()=>{
+  assert.equal(events([{...p,checkedAt:'new'}]).length,0);
+  const [e]=events([{...p,end:'2027-01-05'}]);
+  assert.equal(e.type,'변경');assert.match(e.body,/2027-01-08 → 2027-01-05/);
+});
+test('target and attachment edits detected, no internal hashes in draft',()=>{
+  const [e]=events([{...p,target:'단체',attachments:[{name:'변경'}]}]);
+  assert.match(e.body,/농업인 → 단체/);assert.match(e.body,/첨부 목록 변경/);assert.doesNotMatch(e.body,/[a-f0-9]{64}/);
+});
+test('Korean day D3 D1 and natural closing',()=>{
+  const first=run([p],start,5);
+  assert.equal(first.feed.events[0].type,'D-3');
+  const next=run([p],first.state,7);
+  assert.equal(next.feed.events[0].type,'D-1');
+  assert.equal(events([p],next.state,9)[0].type,'종료 확인');
+});
+test('budget, overview and missing deadline do not count down',()=>{
+  for(const row of [{...p,budgetLimited:true},{...p,title:'통합 공고'},{...p,end:''}]){
+    assert.equal(run([row],null,5).feed.events.length,0);
+  }
+});
+test('missing is held separately from cancellation',()=>{
+  assert.equal(events([q]).find(e=>e.key===p.id).type,'누락 확인');
+  assert.equal(events([{...p,title:'모집 취소 공고'}])[0].type,'취소 확인');
+  assert.ok(events([{...p,sourceActive:false}])[0].hold);
+});
+test('aliases, changed IDs and ambiguous dates require review',()=>{
+  assert.equal(events([{...p,id:'B'}],start,2,{PBLN_1:'B'}).length,0);
+  const [e]=events([{...p,id:'B',end:'2027-01-09'}]);assert.equal(e.type,'동일 사업 확인');assert.equal(e.key,p.id);assert.ok(e.hold);
+});
+test('incomplete details are held and repeated titles deduplicated',()=>{
+  const a=events([p,{...q,detailAvailable:false},{...q,id:'NPAY_3'}]);assert.equal(a.length,1);assert.ok(a[0].hold);
+  assert.throws(()=>events([p,p]));
+});
+const url='https://cafe.naver.com/jiwonhannun/2';
+test('only actual cafe article URL formats are accepted',()=>{
+  assert.equal(articleURL('https://m.cafe.naver.com/ca-fe/web/cafes/31841101/articles/2?x=1'),url);
+  for(const v of ['javascript:alert(1)',url.replace('jiwonhannun','other'),url.replace('.com/','.com.other/'),'https://cafe.naver.com/jiwonhannun'])assert.throws(()=>articleURL(v));
+});
+test('publication ledger dedupe, update, merge and conflict protection',()=>{
+  const [e]=events([p,q]);const rows=record([],e,url);
+  assert.throws(()=>record(rows,e,url+'2'));
+  assert.throws(()=>record(rows,{...e,id:'other',key:'abc'},url));
+  const updated=record(rows,{...e,id:'revised'},url);
+  assert.equal(restore(updated,rows).length,2);
+  assert.throws(()=>restore(rows,[{...rows[0],url:url+'3'}]));
+  assert.throws(()=>restore(rows,[{...rows[0],url:'javascript:1'}]));
+});
+test('verified 32-shard catalogs → seed → changed, added, ignored archive → cached repeat',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'cafe-test-'));
+  const cache=join(root,'cache');
+  try{
+    async function save(day,bizinfo,previous=[]){
+      return exportCatalog(root,{npay:[],bizinfo,expected:0,expectedActive:0,previous,completed:at(day).toISOString(),bizinfoLastSuccess:at(day).toISOString()});
+    }
+    await save(1,[p,{...p,id:'z',title:'과거',end:'2026-01-01'}]);
+    const old=await readSnapshot(root);await seedCafe(cache,old);
+    const m=await save(2,[{...p,target:'단체'},{...q,sourceProvider:'bizinfo'}],old.programs);
+    await verifyCatalog(root,m);
+    const read=async()=>JSON.parse(await readFile(join(root,'cafe.json'),'utf8'));
+    await buildCafe(root,m,cache,at(2));const a=await read();
+    assert.deepEqual(a.events.map(e=>e.type).sort(),['변경','신규']);
+    await buildCafe(root,m,cache,at(2));assert.deepEqual(await read(),a);
+    assert.ok(!JSON.stringify(a).includes('과거'));
+  }finally{await rm(root,{recursive:true,force:true})}
+});
