@@ -26,7 +26,7 @@ function indexEntry(p){
   const row=Object.fromEntries(keys.filter(k=>p[k]!==undefined).map(k=>[k,p[k]]));
   row.summary=(p.summary||'').slice(0,240);row.target=(p.target||'').slice(0,600);row.search=[p.summary,p.overview,p.target].filter(Boolean).join(' ').slice(0,6000);return row;
 }
-export async function exportCatalog(root,{npay,bizinfo,previous=[],expected,expectedActive,completed,bizinfoLastSuccess,bizinfoError=null,pdfCount=0}){
+export async function exportCatalog(root,{npay,bizinfo,previous=[],expected,expectedActive,completed,bizinfoLastSuccess,bizinfoError=null,sources=null,pdfCount=0}){
   if(npay.length!==expected||new Set(npay.map(p=>p.id)).size!==expected)throw Error('원천 전체 건수 또는 고유 ID 건수가 다릅니다.');
   // Also reclassify cached, previously collected notices without requiring fresh detail calls.
   const {programs,aliases,archive}=combinePrograms(npay.map(classifyProgram),bizinfo.map(classifyProgram),previous);
@@ -42,13 +42,20 @@ export async function exportCatalog(root,{npay,bizinfo,previous=[],expected,expe
   const npayNotDetailed=programs.filter(p=>p.sourceProvider==='npay'&&!p.detailAvailable);
   const npayActiveNotDetailed=npayNotDetailed.filter(p=>p.sourceActive).length;
   const typeCounts={};for(const p of programs)typeCounts[p.type]=(typeCounts[p.type]||0)+1;
-  const status={connected:true,mode:'live',count:programs.length,lastSuccess:completed,running:false,lastRun:{status:'success',count:programs.length,completed},bizinfoLastSuccess,bizinfoError,detailCount,npayMissingDetailCount:npayNotDetailed.length,npayActiveMissingDetailCount:npayActiveNotDetailed,typeCounts,pdfCount,schedule:{state:'enabled',time:'매일 06:17',timezone:'Asia/Seoul'},catalog:{npaySourceCount:expected,npayActiveCount:expectedActive,uniqueCount:programs.length,lastSuccess:completed}};
+  const status={connected:true,mode:'live',count:programs.length,lastSuccess:completed,running:false,lastRun:{status:bizinfoError?'partial':'success',count:programs.length,completed,...(bizinfoError?{error:bizinfoError}:{})},bizinfoLastSuccess,bizinfoError,detailCount,npayMissingDetailCount:npayNotDetailed.length,npayActiveMissingDetailCount:npayActiveNotDetailed,typeCounts,pdfCount,schedule:{state:'enabled',time:'매일 06:17',timezone:'Asia/Seoul'},catalog:{npaySourceCount:expected,npayActiveCount:expectedActive,uniqueCount:programs.length,lastSuccess:completed}};
+  if(sources)status.sources=sources;
   const manifest={schema:1,version,files,aliases,status};
   // Publish the manifest only after every shard has been written and verified.
   await verifyCatalog(root,manifest);
   await writeFile(join(root,'manifest.json'),JSON.stringify(manifest));return manifest;
 }
 export async function verifyCatalog(root,manifest){
+  const sources=manifest.status.sources;
+  if(sources){
+    const {bizinfo,npay}=sources;
+    if(!bizinfo||!npay||npay.status!=='success'||npay.count!==manifest.status.catalog.npaySourceCount||npay.expected!==npay.count||npay.activeCount!==manifest.status.catalog.npayActiveCount||
+      bizinfo.lastSuccess!==manifest.status.bizinfoLastSuccess||(bizinfo.status==='success'?(bizinfo.error!==null||bizinfo.count!==bizinfo.expected||manifest.status.lastRun.status!=='success'||!!manifest.status.bizinfoError):(!['degraded','failed'].includes(bizinfo.status)||!bizinfo.error||manifest.status.lastRun.status!=='partial'||!manifest.status.bizinfoError)))throw Error('원천별 수집 상태 검증 실패');
+  }
   for(const [path,meta] of Object.entries(manifest.files)){const bytes=await readFile(join(root,manifest.version,path));if(bytes.length!==meta.bytes||digest(bytes)!==meta.sha256)throw Error('공고 파일 검증 실패: '+path);}
   const index=await readJsonGzip(join(root,manifest.version,'index.json.gz'));
   if(index.programs.length!==manifest.status.count||new Set(index.programs.map(p=>p.id)).size!==index.programs.length)throw Error('검색 목록 건수 검증 실패');

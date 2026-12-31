@@ -1,3 +1,4 @@
+import {CollectionError,httpError,networkError} from './collection-errors.mjs';
 import {plain} from './bizinfo.mjs';
 import {normalizeNoticeText} from '../public/notice-text.js';
 import {classifyProgram} from '../public/notice-classification.js';
@@ -33,8 +34,10 @@ export function normalizeNpay(row,checkedAt=koreanDate()){
     tags,sourceSupportMethods:(row.subventionSupportMethodCodeList||[]).map(v=>plain(v.description)).filter(Boolean),cost:'자부담·지원 한도 원문 확인',repayment:'지원 성격·상환 조건 원문 확인',checkedAt,imported:true,detailAvailable,detailPending:!detailAvailable});
 }
 export async function publicRead(path,fetcher=fetch){
-  const r=await fetcher(ROOT+path,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(45000)});
-  if(!r.ok)throw Error('네이버 공개 공고 연결 실패 (HTTP '+r.status+')');const v=await r.json();if(!v.success)throw Error('네이버 공개 공고 응답 오류');return v.data;
+  let r;try{r=await fetcher(ROOT+path,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(45000)});}catch(error){throw networkError(error);}
+  if(!r.ok)throw httpError(r.status);
+  let v;try{v=await r.json();}catch{throw new CollectionError('RESPONSE_JSON');}
+  if(!v?.success)throw new CollectionError('RESPONSE_SCHEMA');return v.data;
 }
 export async function catalogState(env){
   const s=await env.DB.prepare("SELECT value FROM settings WHERE key='catalog_generation'").first();

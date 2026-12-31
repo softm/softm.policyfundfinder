@@ -18,4 +18,5 @@ jobs:
       - name: Existing application regression checks
         run: |
           npm run test:pages
+          npm test
           npm run build:pages

@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {koreanDate} from '../public/core.js';
 import {d1} from './helpers/d1.mjs';
 import {startCatalog,importCatalogPage,finishCatalog,catalogState,catalogSearch,findCatalogNotice,normalizeNpay} from '../server/catalog.mjs';
 import {pdfPreview,storePdf} from '../server/attachments.mjs';
+// Keep the open fixture open regardless of when this regression runs.
+const futureEnd=koreanDate(new Date(Date.now()+30*86400000)).replaceAll('-','.');
 const rows=[
- {subventionId:'R1',subventionTitleName:'[울산] 2026년 장비지원',receptionEndYmd:'26.10.20',isActive:true,subventionCompanyTypeCodeList:[{description:'기술'}]},
- {subventionId:'R2',subventionTitleName:'[울산] 2026년 장비지원',receptionEndYmd:'26.10.20',isActive:true,subventionCompanyTypeCodeList:[{description:'기술'}]},
+ {subventionId:'R1',subventionTitleName:'[울산] 2026년 장비지원',receptionEndYmd:futureEnd,isActive:true,subventionCompanyTypeCodeList:[{description:'기술'}]},
+ {subventionId:'R2',subventionTitleName:'[울산] 2026년 장비지원',receptionEndYmd:futureEnd,isActive:true,subventionCompanyTypeCodeList:[{description:'기술'}]},
  {subventionId:'R3',subventionTitleName:'2023년 지난 지원',receptionEndYmd:'23.05.01',isActive:false,subventionCompanyTypeCodeList:[{description:'창업'}]}
 ];
 test('전체 원천 건수를 검증하고 중복 통합·지난 공고·별칭 저장·부분 실패 보존을 처리한다',async()=>{

@@ -1,3 +1,4 @@
+import {CollectionError,httpError,networkError} from './collection-errors.mjs';
 import {regions} from '../public/data.js';
 import {classifyProgram} from '../public/notice-classification.js';
 import {normalizeAttachments} from '../public/attachment-links.js';
@@ -24,7 +25,7 @@ function paragraphs(value){return String(value??'').replace(/<\/(?:p|div|li)>|<b
 export function normalizeNotice(row,checkedAt){
   const id=plain(row.pblancId||row.seq);
   const title=plain(row.pblancNm||row.title);
-  if(!/^[\w-]{1,100}$/.test(id)||!title)throw Error('공고 식별자 또는 제목이 없는 자료를 받았습니다. 기존 자료를 유지합니다.');
+  if(!/^[\w-]{1,100}$/.test(id)||!title)throw new CollectionError('RESPONSE_SCHEMA');
   const tags=plain(row.hashTags||row.hashtags).split(/[,#|]/).map(s=>s.trim()).filter(Boolean);
   const category=plain(row.pldirSportRealmLclasCodeNm||row.lcategory);
   const regionTags=regions.filter(r=>tags.some(t=>t===r||t.startsWith(r+'특별')||t.startsWith(r+'광역'))||title.startsWith('['+r));
@@ -48,44 +49,73 @@ export function normalizeNotice(row,checkedAt){
     application:safeUrl(row.rceptEngnHmpgUrl),documents:[],attachments,cost:'자부담·지원 한도는 원문 확인',repayment:/바우처/.test(supportText)?'바우처 지원 · 사용 범위와 정산 조건은 공고문 확인':'융자·보조금·현물 여부와 상환 조건은 원문 확인',
     tags:tags.slice(0,12),sourceUrl:'https://www.bizinfo.go.kr/sii/siia/selectSIIA200Detail.do?pblancId='+encodeURIComponent(id),checkedAt,imported:true,sourceProvider:'bizinfo',category,subcategory});
 }
+// Recognize explicit credential rejection only in error envelopes, not notice text.
+function authRejected(payload){
+  const fields=[payload?.error,payload?.message,payload?.resultMsg,payload?.returnAuthMsg,payload?.errorMessage,payload?.header?.resultMsg,payload?.response?.header?.resultMsg,payload?.error?.message];
+  return fields.some(value=>typeof value==='string'&&/(?:인증키|인증\s*실패|사용\s*승인|접근\s*권한|서비스\s*키|authentication|unauthori[sz]ed|forbidden|invalid\s*(?:api\s*)?key|service\s*key)/i.test(value));
+}
 export function parseFeed(payload){
-  if(!payload||typeof payload!=='object')throw Error('기업마당 응답 형식을 확인할 수 없습니다.');
+  if(!payload||typeof payload!=='object')throw new CollectionError('RESPONSE_SCHEMA');
   let root=payload.jsonArray??payload;
-  if(root.item!==undefined)root=root.item;
-  else if(root.items!==undefined)root=root.items.item??root.items;
+  if(root?.item!==undefined)root=root.item;
+  else if(root?.items!==undefined)root=root.items?.item??root.items;
   if(!Array.isArray(root)){
     if(root?.pblancId||root?.seq)root=[root];
-    else throw Error('기업마당이 공고 목록을 반환하지 않았습니다. 인증키·사용승인·기관 장애 여부를 확인하세요.');
+    else throw new CollectionError(authRejected(payload)?'AUTH_REJECTED':'RESPONSE_SCHEMA');
   }
-  const candidates=[payload.totCnt,payload.totalCount,payload.jsonArray?.totCnt,payload.jsonArray?.totalCount,root[0]?.totCnt];
-  const count=candidates.find(v=>v!==undefined&&v!==null&&v!==''&&Number.isInteger(Number(v))&&Number(v)>=0);
-  return {rows:root,total:count===undefined?null:Number(count)};
+  if(!root.length&&authRejected(payload))throw new CollectionError('AUTH_REJECTED');
+  if(root.some(row=>!row||typeof row!=='object'||Array.isArray(row)))throw new CollectionError('RESPONSE_SCHEMA');
+  const values=[payload.totCnt,payload.totalCount,payload.jsonArray?.totCnt,payload.jsonArray?.totalCount,...root.map(row=>row.totCnt)].filter(v=>v!==undefined&&v!==null&&v!=='');
+  if(values.some(v=>!['string','number'].includes(typeof v)||String(v).trim()===''||!Number.isSafeInteger(Number(v))||Number(v)<0||Number(v)>100000))throw new CollectionError('COUNT_INVALID');
+  const totals=[...new Set(values.map(Number))];
+  if(totals.length>1)throw new CollectionError('COUNT_CHANGED',{expected:totals[0],received:totals[1]});
+  return {rows:root,total:totals[0]??null};
 }
 export async function fetchFeed(key,params={},fetcher=fetch){
-  const u=new URL(API_URL);u.searchParams.set('crtfcKey',key);u.searchParams.set('dataType','json');
+  if(typeof key!=='string'||!key.trim())throw new CollectionError('AUTH_MISSING');
+  const u=new URL(API_URL);u.searchParams.set('crtfcKey',key.trim());u.searchParams.set('dataType','json');
   for(const [k,v]of Object.entries(params))u.searchParams.set(k,String(v));
   let res;
-  try{res=await fetcher(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(45000)});}catch{throw Error('기업마당 연결이 지연되거나 실패했습니다. 잠시 후 다시 수집하세요.');}
-  if(!res.ok)throw Error(`기업마당 연결 실패 (HTTP ${res.status}). 인증키·사용승인·기관 장애 여부를 확인하세요.`);
-  let body;try{body=await res.text();if(body.length>30000000)throw Error();return parseFeed(JSON.parse(body));}catch(err){if(err.message.startsWith('기업마당'))throw err;throw Error('기업마당 응답을 읽지 못했습니다. 인증키 또는 기관 응답 상태를 확인하세요.');}
+  try{res=await fetcher(u,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(45000),redirect:'error'});}catch(error){throw networkError(error);}
+  if(!res.ok)throw httpError(res.status);
+  let body;
+  try{body=await res.text();}catch{throw new CollectionError('RESPONSE_READ');}
+  if(body.length>30000000)throw new CollectionError('RESPONSE_SIZE');
+  let payload;
+  try{payload=JSON.parse(body);}catch{throw new CollectionError('RESPONSE_JSON');}
+  return parseFeed(payload);
 }
-export async function collectAll(key,checkedAt,fetcher=fetch,progress=async()=>{}){
-  // Official API: searchCnt=0 requests the entire provided feed; no category or region restriction.
-  const all=await fetchFeed(key,{searchCnt:0},fetcher);const byId=new Map();let expected=all.total;
-  const add=rows=>{let added=0;for(const row of rows){const p=normalizeNotice(row,checkedAt);if(!byId.has(p.id))added++;byId.set(p.id,p);}return added;};
-  add(all.rows);await progress(byId.size,expected);
-  if(expected!==null&&byId.size<expected){
-    // Some upstream deployments cap the all-data response. Exhaust documented pagination.
-    byId.clear();
-    for(let page=1;page<=500;page++){
-      const feed=await fetchFeed(key,{pageIndex:page,pageUnit:200},fetcher);
-      if(feed.total!==null&&feed.total!==expected)throw Error('수집 도중 전체 공고 수가 변경되었습니다. 기존 자료를 유지하고 재수집하세요.');
-      const added=add(feed.rows);await progress(byId.size,expected);
-      if(byId.size===expected)break;
-      if(!added||!feed.rows.length||byId.size>expected)throw Error('공고 페이지가 반복되거나 누락되었습니다. 기존 자료를 유지합니다.');
+export async function collectAll(key,checkedAt,fetcher=fetch,progress=async()=>{},{paginationOnly=false}={}){
+  const byId=new Map();
+  const add=(rows,page)=>{
+    for(const row of rows){
+      const p=normalizeNotice(row,checkedAt);
+      if(byId.has(p.id))throw new CollectionError('COUNT_DUPLICATE',{received:byId.size,page});
+      byId.set(p.id,p);
     }
+  };
+  let expected=null;
+  if(!paginationOnly){
+    const all=await fetchFeed(key,{searchCnt:0},fetcher);
+    if(!all.rows.length)throw new CollectionError('COUNT_EMPTY',{expected:all.total??undefined,received:0});
+    expected=all.total;
+    if(expected===null)throw new CollectionError('COUNT_MISSING',{received:all.rows.length});
+    add(all.rows);await progress(byId.size,expected);
+    if(byId.size===expected)return {programs:[...byId.values()],expected,mode:'full'};
+    if(byId.size>expected)throw new CollectionError('COUNT_MISMATCH',{expected,received:byId.size});
+    byId.clear();
   }
-  if(expected!==null&&byId.size!==expected)throw Error('수집 건수와 기업마당 전체 건수가 다릅니다. 기존 자료를 유지합니다.');
-  if(!byId.size)throw Error('공고가 0건으로 반환되어 기존 자료를 유지합니다.');
-  return {programs:[...byId.values()],expected};
+  // A truncated bulk response or a failed bulk attempt can recover using pages.
+  // Each page must report a consistent total and contribute unique IDs.
+  for(let page=1;page<=500;page++){
+    const feed=await fetchFeed(key,{pageIndex:page,pageUnit:200},fetcher);
+    if(feed.total===null)throw new CollectionError('COUNT_MISSING',{received:byId.size,page});
+    if(expected===null)expected=feed.total;
+    if(feed.total!==expected)throw new CollectionError('COUNT_CHANGED',{expected,received:feed.total,page});
+    if(!feed.rows.length)throw new CollectionError(expected===0?'COUNT_EMPTY':'COUNT_MISMATCH',{expected,received:byId.size,page});
+    add(feed.rows,page);await progress(byId.size,expected);
+    if(byId.size>expected)throw new CollectionError('COUNT_MISMATCH',{expected,received:byId.size,page});
+    if(byId.size===expected)return {programs:[...byId.values()],expected,mode:'paged'};
+  }
+  throw new CollectionError('COUNT_MISMATCH',{expected,received:byId.size});
 }
