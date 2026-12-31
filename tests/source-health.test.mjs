@@ -8,7 +8,7 @@ import {CollectionError,safeDiagnostic} from '../server/collection-errors.mjs';
 import {refreshBizinfo,runSource} from '../scripts/source-health.mjs';
 import {collectPages} from '../scripts/collect-pages.mjs';
 import {normalizeNpay} from '../server/catalog.mjs';
-import {exportCatalog,readSnapshot,readJsonGzip,writeJsonGzip,verifyCatalog,digest} from '../scripts/static-catalog.mjs';
+import {exportCatalog,readSnapshot,readJsonGzip,writeJsonGzip,verifyCatalog,digest,preservePriorAliases} from '../scripts/static-catalog.mjs';
 import {sourceHealth} from '../public/cafe/model.js';
 
 const secret='never-write-this-secret';
@@ -87,4 +87,17 @@ test('full collector publishes a degraded manifest without losing prior catalog,
     assert.equal((await readJsonGzip(join(cacheRoot,'bizinfo-source.json.gz'))).count,1);
     const bad=structuredClone(fresh);bad.status.sources.npay.count=999;await assert.rejects(verifyCatalog(root,bad),/원천별 수집 상태 검증 실패/);
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('historical saved-notice aliases follow verified canonical records without replacing actual IDs or creating dangling links',()=>{
+  const aliases={middle:'current',live:'current',loop:'loop',NPAY_gbtp_11903:'NPAY_gbtp_11918'};
+  const previous={old:'middle',missing:'gone',direct:'current',live:'different',cycle:'loop',archived:'current'};
+  const ids=new Set(['current','different','archived','NPAY_gbtp_11918']);
+  const next=preservePriorAliases(aliases,previous,ids);
+  assert.equal(next.old,'current');
+  assert.equal(next.direct,'current');
+  assert.equal(next.live,'current');
+  assert.equal(next.NPAY_gbtp_11900,'NPAY_gbtp_11918');
+  for(const id of ['missing','cycle','archived'])assert.equal(Object.hasOwn(next,id),false);
+  assert.equal(Object.hasOwn(preservePriorAliases(aliases,previous,new Set([...ids,'NPAY_gbtp_11900'])),'NPAY_gbtp_11900'),false);
 });

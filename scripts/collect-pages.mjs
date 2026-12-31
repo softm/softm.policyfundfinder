@@ -88,7 +88,7 @@ export async function collectPages({key=process.env.BIZINFO_API_KEY,root='.work/
   }
   for(const p of all)for(const f of p.attachments||[]){const name=digest(f.url)+'.pdf';try{await stat(join(pdfRoot,name));f.cachedUrl='data/pdf/'+name;}catch{delete f.cachedUrl;}}
   const completed=new Date().toISOString();
-  const manifest=await exportCatalog(root,{npay,bizinfo,previous:previous.programs,expected,expectedActive,completed,bizinfoLastSuccess,bizinfoError,sources:{bizinfo:official.state,npay:{...npayState,details:{attempted:detailDone,succeeded:detailSuccess,failed:detailDone-detailSuccess}}},pdfCount:(await readdir(pdfRoot)).filter(x=>x.endsWith('.pdf')).length});
+  const manifest=await exportCatalog(root,{npay,bizinfo,previous:previous.programs,previousAliases:previous.manifest.aliases,expected,expectedActive,completed,bizinfoLastSuccess,bizinfoError,sources:{bizinfo:official.state,npay:{...npayState,details:{attempted:detailDone,succeeded:detailSuccess,failed:detailDone-detailSuccess}}},pdfCount:(await readdir(pdfRoot)).filter(x=>x.endsWith('.pdf')).length});
   let oldViews={},oldViewsLoaded=false;if(previous.manifest.attachmentViews)try{oldViews=await readJsonGzip(join(previousRoot,'..',previous.manifest.attachmentViews));oldViewsLoaded=true;}catch{}
   // Avoid hammering an already failing official source; retain existing viewer links.
   const attachmentViews=official.state.status!=='success'&&oldViewsLoaded?oldViews:await enrichViews(bizinfo,{previous:oldViews,limit:150});
