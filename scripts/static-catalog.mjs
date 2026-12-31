@@ -21,15 +21,33 @@ export function combinePrograms(npay,bizinfo,previous=[]){
   const ids=new Set(programs.map(p=>p.id)),archive=previous.filter(p=>!ids.has(p.id)&&!aliases[p.id]).map(p=>({...p,sourceActive:false,archived:true}));
   return {programs,aliases,archive};
 }
+// Previously published aliases remain valid when a deduplicated canonical ID changes.
+// 2026-12-31 migration: morning manifest mapped 11900 to 11903; evening
+// manifest maps 11903 to 11918. Resolve only to a verified existing record.
+const legacyAliases=Object.freeze({NPAY_gbtp_11900:'NPAY_gbtp_11903'});
+export function preservePriorAliases(aliases,previousAliases,ids){
+  const result={...aliases};
+  for(const [id,priorTarget] of Object.entries({...legacyAliases,...previousAliases})){
+    // A real record (including archive) or a current explicit alias wins.
+    if(ids.has(id)||Object.hasOwn(result,id))continue;
+    let target=priorTarget;const seen=new Set([id]);
+    while(Object.hasOwn(result,target)&&!seen.has(target)){
+      seen.add(target);target=result[target];
+    }
+    if(!seen.has(target)&&ids.has(target))result[id]=target;
+  }
+  return result;
+}
 function indexEntry(p){
   const keys=['id','title','fullTitle','region','regions','regionSoft','city','cities','category','subcategory','type','purpose','agency','published','start','end','sourceActive','sourceProvider','sourceUrl','amountMax','periodText','benefit','tags','industries','businessKinds','requirements','employeeMin','employeeMax','ageMin','ageMax','yearsMax','residence','budgetLimited','checkedAt','imported'];
   const row=Object.fromEntries(keys.filter(k=>p[k]!==undefined).map(k=>[k,p[k]]));
   row.summary=(p.summary||'').slice(0,240);row.target=(p.target||'').slice(0,600);row.search=[p.summary,p.overview,p.target].filter(Boolean).join(' ').slice(0,6000);return row;
 }
-export async function exportCatalog(root,{npay,bizinfo,previous=[],expected,expectedActive,completed,bizinfoLastSuccess,bizinfoError=null,sources=null,pdfCount=0}){
+export async function exportCatalog(root,{npay,bizinfo,previous=[],previousAliases={},expected,expectedActive,completed,bizinfoLastSuccess,bizinfoError=null,sources=null,pdfCount=0}){
   if(npay.length!==expected||new Set(npay.map(p=>p.id)).size!==expected)throw Error('원천 전체 건수 또는 고유 ID 건수가 다릅니다.');
   // Also reclassify cached, previously collected notices without requiring fresh detail calls.
-  const {programs,aliases,archive}=combinePrograms(npay.map(classifyProgram),bizinfo.map(classifyProgram),previous);
+  const {programs,aliases:currentAliases,archive}=combinePrograms(npay.map(classifyProgram),bizinfo.map(classifyProgram),previous);
+  const aliases=preservePriorAliases(currentAliases,previousAliases,new Set([...programs,...archive].map(p=>p.id)));
   const signature=digest(JSON.stringify(programs));const version='v-'+completed.replace(/\D/g,'')+'-'+signature.slice(0,10),dir=join(root,version);
   await mkdir(join(dir,'details'),{recursive:true});
   const files={};
