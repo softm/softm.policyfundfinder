@@ -141,3 +141,19 @@ test('summary card keeps official period wording and handles old drafts',()=>{
   assert.equal(card.name,'[경기] 소상공인 보험료');
   assert.equal(cardData({},'후계농업경영인','2027-01-02').period,'모집기관 공고에서 확인');
 });
+
+test('ignore only rotating official tokens while preserving attachment identity and original link',()=>{
+  const url='https://www.bizinfo.go.kr/cmm/fms/getImageFile.do?atchFileId=xyz&fileSn=1&downloadToken=one';
+  const withFile=(url,name='모집.pdf')=>({...p,attachments:[{url,name}]});
+  const old=run([withFile(url)],null,1).state;
+  const rotated=url.replace('one','two'),newNotice=withFile(rotated);
+  assert.deepEqual(events([newNotice],old),[]);
+  assert.equal(newNotice.attachments[0].url,rotated);
+  for(const changed of [withFile(rotated,'다른 이름.pdf'),withFile(rotated.replace('xyz','abc')),
+     withFile(rotated.replace('fileSn=1','fileSn=2')),withFile(rotated+'&revision=2'),p]){
+    assert.deepEqual(events([changed],old)[0].changes,['첨부 목록 변경']);
+  }
+  for(const other of [url.replace('www.bizinfo.go.kr','other.example'),url.replace('fileSn=1','foo=1')]){
+    assert.equal(events([withFile(other.replace('one','two'))],run([withFile(other)],null,1).state)[0].type,'변경');
+  }
+});
