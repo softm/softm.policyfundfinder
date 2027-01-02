@@ -16,11 +16,12 @@ const messages={
   COUNT_CHANGED:'수집 중 원천 변경 (전체 건수 변경)',
   COUNT_DUPLICATE:'공고 ID 중복 또는 페이지 반복·누락',
   COUNT_MISMATCH:'원천 전체 건수와 공고 수집 건수 불일치',
+  COUNT_RECHECK:'급감한 기업마당 공고의 재조회 ID 불일치',
   COUNT_PAGE:'공고 페이지 번호·건수 불일치',
   COUNT_EMPTY:'공고 0건 반환',
   UNKNOWN:'예상하지 못한 수집 오류'
 };
-const retryableCodes=new Set(['HTTP_RATE_LIMITED','NETWORK_TIMEOUT','NETWORK_ERROR','RESPONSE_READ','RESPONSE_JSON','RESPONSE_SCHEMA','RESPONSE_SIZE','COUNT_MISSING','COUNT_INVALID','COUNT_CHANGED','COUNT_DUPLICATE','COUNT_MISMATCH','COUNT_PAGE','COUNT_EMPTY','UNKNOWN']);
+const retryableCodes=new Set(['HTTP_RATE_LIMITED','NETWORK_TIMEOUT','NETWORK_ERROR','RESPONSE_READ','RESPONSE_JSON','RESPONSE_SCHEMA','RESPONSE_SIZE','COUNT_MISSING','COUNT_INVALID','COUNT_CHANGED','COUNT_DUPLICATE','COUNT_MISMATCH','COUNT_PAGE','COUNT_RECHECK','COUNT_EMPTY','UNKNOWN']);
 export class CollectionError extends Error {
   constructor(code,details={}){
     const safeCode=Object.hasOwn(messages,code)?code:'UNKNOWN';

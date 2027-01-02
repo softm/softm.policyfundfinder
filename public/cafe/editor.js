@@ -1,7 +1,10 @@
-import {articleURL,record,restore,sourceHealth} from './model.js';
+import {koreanDate} from '../core.js';
+import {cardData,paintCard} from './card.js';
+import {articleURL,record,restore,sourceHealth,pendingNew} from './model.js';
 const $=id=>document.getElementById(id);
 const key='jiwon-cafe-articles-v1';
 const fmt=s=>new Date(s).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'});
+let readOnly=false,day,version;
 let events=[],rows=[],historyMode=false,limit=20,timer,storageOK=true,status;
 function message(s){
   $('toast').textContent=s;
@@ -46,32 +49,63 @@ function preview(e){
     box.append(el('p',e.caution,'warn'),link(e.source,'공고 출처 확인'));
     const prev=rows.find(x=>x.key===e.key);
     if(prev)box.append(' · ',link(prev.url,'이전 글 확인·수정'));
+    const held=e.hold||readOnly;
     const check=el('input');check.type='checkbox';
     const label=el('label');label.append(check,' 원문과 신청자 기준 마감 시각, 기존 글을 대조했습니다.');
-    if(!e.hold)box.append(label);
+    if(!held)box.append(label);
     const inputs=[];
     const form=el('form');
     for(const [caption,value,height] of [['제목',e.title,2],['본문',e.body,12]]){
       const area=el('textarea');area.value=value;area.rows=height;area.setAttribute('aria-label',caption);
-      area.readOnly=e.hold;
+      area.readOnly=held;
       const copy=el('button',caption+' 복사');copy.type='button';copy.disabled=true;
       copy.onclick=async()=>{
         if(sourceHealth(status))return message('수집일이 변경되어 새로고침이 필요합니다.');
         try{await navigator.clipboard.writeText(area.value);message(caption+'을 복사했습니다.')}
         catch{area.focus();area.select();message('선택된 텍스트를 직접 복사하세요.')}
       };
-      if(!e.hold){form.append(copy);inputs.push(copy)}
+      if(!held){form.append(copy);inputs.push(copy)}
       form.append(area);
     }
     box.append(form);
     if(e.hold)return;
+    const canvas=el('canvas'), titleField=form.querySelector('textarea');
+    canvas.setAttribute('role','img');
+    const paint=()=>{
+      const data=cardData({...e,body:form.querySelector('textarea[aria-label=본문]').value},titleField.value,day);
+      canvas.setAttribute('aria-label',[data.name,data.period,data.agency,day].join(' · '));
+      return paintCard(canvas,data,held||!check.checked);
+    };
+    const available=Boolean(canvas.getContext('2d')&&canvas.getContext('2d').roundRect);
+    if(available){paint();box.insertBefore(canvas,form)}
+    if(held)return;
+    const download=el('button','대표 이미지 PNG 저장');
+    download.type='button';download.disabled=true;inputs.push(download);
+    download.onclick=async()=>{
+      if(!check.checked||!storageOK||sourceHealth(status)||!paint())
+        return message('수집 상태와 원고를 다시 확인하세요.');
+      try{
+        const latest=await data('manifest.json');
+        if(latest.version!==version||sourceHealth(latest.status)||!check.checked||!paint())
+          return message('자료가 바뀌었습니다. 새로고침 후 다시 검수하세요.');
+        const a=el('a');a.download='jiwon-'+String(e.notice).replace(/[^a-zA-Z0-9_-]/g,'')+'-'+day+'.png';
+        a.href=canvas.toDataURL('image/png');a.click();
+      }catch{message('최신 자료를 확인할 수 없습니다. 새로고침 후 다시 시도하세요.')}
+    };
+    if(available)box.insertBefore(download,form);
+    form.oninput=ev=>{
+      if(ev.target.tagName==='TEXTAREA'){check.checked=false;check.onchange()}
+    };
     const url=el('input');url.type='url';url.required=true;url.placeholder='등록한 지원한눈 카페 글 주소';url.setAttribute('aria-label',url.placeholder);
     const save=el('button','발행 이력 기록','save');save.disabled=true;
     inputs.push(save);
-    check.onchange=()=>{for(const b of inputs)b.disabled=!check.checked||!storageOK};
+    check.onchange=()=>{
+      for(const b of inputs)b.disabled=!check.checked||!storageOK;
+      if(!available||!paint())download.disabled=true;
+    };
     const line=el('div','','row');line.append(url,save);form.append(line);
     form.onsubmit=async ev=>{
-      ev.preventDefault();if(!check.checked||!storageOK)return;
+      ev.preventDefault();if(!check.checked||!storageOK||sourceHealth(status))return message('당일 수집 상태를 다시 확인하세요.');
       const title=form.querySelector('textarea').value.trim();
       if(!title||title.length>1200)return message('제목을 확인하세요.');
       try{
@@ -87,13 +121,16 @@ function render(){
   $('history').setAttribute('aria-pressed',String(historyMode));
   $('kind').hidden=historyMode;
   const done=new Set(rows.map(x=>x.id)),term=$('q').value.trim().toLowerCase();
-  const list=(historyMode?rows:events.filter(e=>!done.has(e.id)&&(!$('kind').value||$('kind').value===e.type)))
+  const kind=$('kind').value;
+  const pending=events.filter(e=>pendingNew(e,rows,day));
+  $('stats').textContent=day?day+' 기준 · 전체 '+events.length+'건 · 미발행 신규 후보 '+pending.length+'건'+(readOnly?' · 열람 전용':''):'';
+  const list=(historyMode?rows:kind==='pending'?pending:events.filter(e=>!done.has(e.id)&&(!kind||kind===e.type)))
     .filter(e=>[e.title,e.region,e.agency,e.url].join(' ').toLowerCase().includes(term));
   $('items').replaceChildren(...list.slice(0,limit).map(historyMode?entry:preview));
   $('count').textContent='검색 결과 '+list.length+'건 · 발행 이력 '+rows.length+'건';
   $('more').hidden=limit>=list.length;
 }
-function switchMode(history){historyMode=history;limit=20;$('q').value='';$('kind').value='';render()}
+function switchMode(history){historyMode=history;limit=20;$('q').value='';$('kind').value='pending';render()}
 $('history').onclick=()=>switchMode(true);
 $('queue').onclick=()=>switchMode(false);
 $('q').oninput=$('kind').onchange=()=>{limit=20;render()};
@@ -125,11 +162,19 @@ async function load(){
   if(!storageOK)return;
   try{
     const [m,f]=await Promise.all([data('manifest.json'),data('cafe.json')]);
-    if(m.version!==f.version||f.schema!==1)throw Error('배포본이 다릅니다. 잠시 후 다시 확인하세요.');
+    if(!m.version||m.version!==f.version||f.schema!==1||m.status?.lastSuccess!==f.status?.lastSuccess||m.status?.bizinfoLastSuccess!==f.status?.bizinfoLastSuccess)throw Error('배포본이 다릅니다. 잠시 후 다시 확인하세요.');
     const reason=f.error||sourceHealth(m.status)||sourceHealth(f.status);
-    if(reason)throw Error(reason);
-    status=m.status;
-    $('health').textContent='수집 완료 '+fmt(status.lastSuccess)+' KST'+(f.baseline?' · 첫 비교 기준 저장용 자료입니다. 최근 공고와 마감 후보만 표시합니다.':' · 최근 7일 신규·변경과 마감 후보입니다.');
+    readOnly=Boolean(reason||f.readOnly);
+    day=f.day;version=m.version;
+    if(!Array.isArray(f.events)||!day||(!readOnly&&day!==koreanDate()))throw Error('원고 목록 확인 필요');
+    if(readOnly&&!f.readOnly&&(!f.events.length||f.error))throw Error(reason||'검수 대기');
+    if(readOnly){
+      $('health').className='warn';
+      $('health').textContent=(reason||'수집 대기')+' 직전 자료는 열람만 가능합니다.';
+    }else{
+      status=m.status;
+      $('health').textContent='수집 완료 '+fmt(status.lastSuccess)+' KST'+(f.baseline?' · 첫 비교 기준 저장용 자료입니다. 최근 공고와 마감 후보만 표시합니다.':' · 최근 7일 신규·변경과 마감 후보입니다.');
+    }
     events=f.events;
     for(const k of new Set(events.map(e=>e.type)))$('kind').append(new Option(k,k));
     render();

@@ -8,6 +8,13 @@ export function sourceHealth(status,now=new Date()){
     if(!Number.isFinite(Date.parse(time))||Date.parse(time)>+now||koreanDate(new Date(time))!==day)
       return '오늘 수집본을 기다리고 있습니다. 기존 발행 이력은 확인할 수 있습니다.';
   }
+  if(status.sources){
+    for(const src of [status.sources.bizinfo,status.sources.npay]){
+      if(src?.status!=='success'||!Number.isSafeInteger(src.count)||src.count<1||src.expected!==src.count||
+         !Number.isFinite(Date.parse(src.lastSuccess))||Date.parse(src.lastSuccess)>+now||
+         koreanDate(new Date(src.lastSuccess))!==day)return '원천별 수집 시각·건수 확인 필요 · 발행 보류';
+    }
+  }
   return '';
 }
 export function draft(p,event){
@@ -52,4 +59,13 @@ export function restore(current,rows){
     owners.set(url,r.key);
   }
   return [...all.values()].sort((a,b)=>b.at.localeCompare(a.at));
+}
+
+const initial=new Set(['128605','128604','128631','128600','128539'].map(s=>'PBLN_000000000'+s));
+export function pendingNew(e,history,day){
+  const first=e.newDay||(e.type==='신규'?e.day:'');
+  const age=(Date.parse(day)-Date.parse(first))/86400000;
+  return !e.hold&&['신규','변경','D-1','D-3'].includes(e.type)&&first>'2026-12-31'&&
+    age>=0&&age<7&&(!e.end||e.end>=day)&&!initial.has(e.notice)&&!initial.has(e.key)&&
+    !history.some(r=>r.id===e.id||r.key===e.key||r.key===e.notice);
 }

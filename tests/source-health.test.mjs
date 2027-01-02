@@ -101,3 +101,20 @@ test('historical saved-notice aliases follow verified canonical records without 
   for(const id of ['missing','cycle','archived'])assert.equal(Object.hasOwn(next,id),false);
   assert.equal(Object.hasOwn(preservePriorAliases(aliases,previous,new Set([...ids,'NPAY_gbtp_11900'])),'NPAY_gbtp_11900'),false);
 });
+
+test('large decline requires independent matching IDs and reports uncertain removals',async()=>{
+  const previous=Array.from({length:100},(_,i)=>({id:String(i),end:i===70?'2000-12-31':i===71?'2099-12-31':null}));
+  const modes=[];
+  const query=async(_key,_date,_fetch,_progress,{paginationOnly})=>{
+    modes.push(paginationOnly);
+    return {expected:70,programs:previous.slice(0,70).reverse(),mode:paginationOnly?'paged':'full'};
+  };
+  const ok=await refreshBizinfo({key:secret,previous,collector:query,...opts});
+  assert.deepEqual(modes,[false,true]);assert.equal(ok.state.status,'success');
+  assert.deepEqual(ok.state.change,{previous:100,removed:30,added:0,expired:1,noEnd:28,futureOrToday:1,confirmedBy:'paged'});
+  const bad=await refreshBizinfo({key:secret,previous,...opts,collector:async(...args)=>{
+    const r=await query(...args);if(r.mode==='paged')r.programs[0]={id:'extra'};return r;
+  }});
+  assert.equal(bad.state.status,'degraded');assert.equal(bad.state.error.code,'COUNT_RECHECK');
+  assert.equal(bad.programs,previous);assert.equal(bad.state.attempts.length,3);
+});

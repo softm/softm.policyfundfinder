@@ -23,7 +23,19 @@ export function computeFeed(manifest,programs,previous,now=new Date()){
   const day=koreanDate(now), error=sourceHealth(status,now);
   const feed={schema:1,version,day,status:{lastSuccess:status.lastSuccess,bizinfoLastSuccess:status.bizinfoLastSuccess,
     bizinfoError:!!status.bizinfoError,lastRun:{status:status.lastRun?.status}},error,events:[]};
-  if(error)return {feed};
+  // A code-only deploy after midnight must retain the last verified queue,
+  // without changing its date or making yesterday's events publishable.
+  if(error){
+    const prior=previous?.feed;
+    const savedAt=new Date(status.lastSuccess);
+    if(version&&previous?.version===version&&prior?.version===version&&
+       Number.isFinite(+savedAt)&&savedAt<now&&prior.day===koreanDate(savedAt)&&
+       prior.status?.lastSuccess===status.lastSuccess&&prior.status.bizinfoLastSuccess===status.bizinfoLastSuccess&&
+       !sourceHealth(status,savedAt)&&!sourceHealth(prior.status,savedAt)&&!prior.error&&Array.isArray(prior.events)){
+      return {feed:{...prior,error,readOnly:true}};
+    }
+    return {feed};
+  }
   if(programs.length!==status.count||!programs.length||new Set(programs.map(p=>p.id)).size!==programs.length)
     throw Error('공고 목록 불일치');
   if(previous?.version===version)return {feed:previous.feed};
@@ -70,10 +82,17 @@ export function computeFeed(manifest,programs,previous,now=new Date()){
     else if(!closed&&latest&&days(day,latest.day)<7&&latest.revision===p.revision){
       ({type,changes,day:eventDay}=latest);
     }
+    // Preserve a new notice across D-day and change events for the same ID.
+    const firstNew=old?.newDay||(latest?.type==='신규'?latest.day:null);
+    if(!closed&&!cancel&&compare){
+      if(type==='신규')p.newDay=day;
+      else if(direct&&firstNew&&days(day,firstNew)>=0&&days(day,firstNew)<7)p.newDay=firstNew;
+    }
     if(type&&!closed)p.lastEvent={type,changes,day:eventDay,revision:p.revision};
     if(!closed&&!cancel&&!overview&&!p.budgetLimited&&[1,3].includes(left)&&(!type||eventDay!==day)){
       type='D-'+left;changes=[];eventDay=day;
     }
+    if(!type&&p.newDay){type='신규';eventDay=p.newDay}
     if(!type)continue;
     const signature=family(p)+'|'+p.end+'|'+type;
     if(seen.has(signature))continue;
@@ -82,7 +101,7 @@ export function computeFeed(manifest,programs,previous,now=new Date()){
       overview?'통합·계획 공고, 개별 접수 확인':p.budgetLimited?'예산·상시 접수 여부 확인':
       !p.ready?'상세 미수집, 원문 보완 필요':!p.end?'접수 기한 확인':'신청자 마감일과 시각 확인';
     const id=[p.key,type,type.startsWith('D-')?p.end:p.revision].join('|');
-    const event={id,key:p.key,notice:p.id,type,changes,day:eventDay,caution,source:p.sourceUrl,
+    const event={id,key:p.key,notice:p.id,type,changes,day:eventDay,newDay:p.newDay,caution,source:p.sourceUrl,
       region:p.region,agency:p.agency,end:p.end,hold:closed||cancel||!p.ready||type.includes('확인')||!/^https:\/\//.test(p.sourceUrl)};
     feed.events.push({...event,...draft(p,event)});
   }
