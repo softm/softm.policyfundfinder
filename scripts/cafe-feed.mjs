@@ -1,5 +1,5 @@
 import {join} from 'node:path';
-import {writeFile,mkdir,rename} from 'node:fs/promises';
+import {writeFile,mkdir,rename,readdir} from 'node:fs/promises';
 import {digest,readJsonGzip,writeJsonGzip} from './static-catalog.mjs';
 import {koreanDate} from '../public/core.js';
 import {draft,sourceHealth} from '../public/cafe/model.js';
@@ -8,13 +8,28 @@ const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
 const norm=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
 const text=(s,n=220)=>String(s??'').replace(/\s+/g,' ').trim().slice(0,n);
 const fields={title:'제목',agency:'기관',region:'지역',type:'방식',start:'시작',end:'종료',periodText:'기간',target:'대상',benefit:'지원 내용',budgetLimited:'예산 조건',detail:'세부 안내',attachments:'첨부 목록',sourceUrl:'출처',active:'진행 상태'};
+// Only comparison metadata is normalized. Keep the original download URL intact.
+function attachmentKey(url){
+  try{
+    const u=new URL(url);
+    if(u.origin==='https://www.bizinfo.go.kr'&&u.pathname==='/cmm/fms/getImageFile.do'&&
+       u.searchParams.get('atchFileId')&&u.searchParams.get('fileSn')&&u.searchParams.has('downloadToken')){
+      u.searchParams.delete('downloadToken');
+      return u.href;
+    }
+  }catch{/* Invalid or non-absolute links retain their original identity. */}
+  return url;
+}
+function fileDigest(p,legacy=false){
+  return digest(JSON.stringify((p.attachments||[]).map(f=>[f.name,legacy?f.url:attachmentKey(f.url)]).sort()));
+}
 function summarize(p) {
   const item={id:p.id,active:p.sourceActive!==false,ready:p.sourceProvider==='bizinfo'||!!p.detailAvailable,
     published:p.published||'',budgetLimited:!!p.budgetLimited||/소진|상시|수시|추후/.test(p.periodText||'')};
   for(const k of ['title','agency','region','type','start','end','periodText','target','benefit','sourceUrl'])
     item[k]=text(p[k],k==='sourceUrl'?1800:260);
   item.detail=digest(JSON.stringify([p.target,p.summary,p.supportText,p.method,p.application,p.cost,p.repayment,p.amountMax]));
-  item.attachments=digest(JSON.stringify((p.attachments||[]).map(f=>[f.name,f.url]).sort()));
+  item.attachments=fileDigest(p);
   return item;
 }
 
@@ -112,7 +127,38 @@ export function computeFeed(manifest,programs,previous,now=new Date()){
       caution:'목록에서 누락',day,hold:true,changes:[]});
   }
   feed.events.sort((a,b)=>b.day.localeCompare(a.day)||String(a.end||'9999').localeCompare(b.end||'9999'));
-  return {feed,state:{version,items,feed}};
+  return {feed,state:{version,items,feed,stableFiles:true}};
+}
+
+// One-time upgrade of the existing comparison cache. Only suppress a legacy
+// attachment event when both adjacent snapshots establish a token-only change.
+export async function upgradeFiles(root,previous,manifest,active){
+  if(!previous||previous.stableFiles||!Array.isArray(previous.items))return;
+  const same=previous.version===manifest.version;
+  const versions=(await readdir(root)).filter(v=>/^v-\d{17}-[a-f0-9]{10}$/.test(v)&&v<manifest.version).sort();
+  const version=versions.at(-1);
+  if(!version||(!same&&version!==previous.version))return;
+  const older=new Map();
+  for(let i=0;i<32;i++){
+    const shard=await readJsonGzip(join(root,version,'details',i+'.json.gz'));
+    for(const p of Object.values(shard))if(!p.archived&&p.sourceProvider==='bizinfo')older.set(p.id,p);
+  }
+  const original=same?new Map(active.map(p=>[p.id,p])):older;
+  const identical=new Set();
+  for(const item of previous.items){
+    const p=original.get(item.id);
+    if(p?.sourceProvider!=='bizinfo'||item.attachments!==fileDigest(p,true))continue;
+    const stable=fileDigest(p);
+    if(stable===item.attachments)continue;
+    const old=older.get(item.id);
+    if(same&&old&&fileDigest(old,true)!==item.attachments&&fileDigest(old)===stable)
+      identical.add(item.id);
+    item.attachments=stable;
+  }
+  if(same&&identical.size){
+    previous.feed.events=previous.feed.events.filter(e=>!(e.type==='변경'&&e.day===previous.feed.day&&
+      !e.newDay&&identical.has(e.notice)&&e.changes?.length===1&&e.changes[0]==='첨부 목록 변경'));
+  }
 }
 
 export async function buildCafe(root,manifest,cache='.catalog-cache',now=new Date()){
@@ -132,6 +178,8 @@ export async function buildCafe(root,manifest,cache='.catalog-cache',now=new Dat
     try{seed=await readJsonGzip(join(cache,'cafe-seed.gz'))}catch(e){if(e.code!=='ENOENT')throw e}
     if(seed&&seed.version!==manifest.version)previous=seed;
   }
+  try{await upgradeFiles(root,previous,manifest,active)}
+  catch{console.warn('직전 첨부 비교 불가, 기존 변경 후보 유지')}
   const {state,feed}=computeFeed(manifest,active,previous,now);
   await writeFile(join(root,'cafe.json'),JSON.stringify(feed));
   if(state){
@@ -148,5 +196,5 @@ export async function seedCafe(cache,prior){
   const items=prior.programs.filter(p=>!p.archived).map(summarize);
   if(!items.length||items.length!==prior.manifest.status.count)return;
   for(const p of items)p.key=p.id;
-  await writeJsonGzip(join(cache,'cafe-seed.gz'),{version:prior.manifest.version,feed:{day:koreanDate(time)},items});
+  await writeJsonGzip(join(cache,'cafe-seed.gz'),{version:prior.manifest.version,feed:{day:koreanDate(time)},items,stableFiles:true});
 }
