@@ -17,14 +17,17 @@ summary{font-weight:650}small{display:block;color:#43685e;font-size:14px}textare
 aside{background:#e2f2e9;padding:14px;border-radius:12px;margin:16px 0}aside.warn,.warn{background:#fff2cf;padding:10px;border-radius:10px}
 #toast:not(:empty){position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#103e34;color:white;border-radius:12px;padding:10px;width:max-content;max-width:92%;z-index:2}
 [hidden]{display:none!important}label{display:block;margin:12px 0}.minor{font-size:14px}#reset{white-space:nowrap}
+canvas{display:block;width:min(100%,395px);height:auto;margin:16px 0;border-radius:12px}
+#stats{font-size:15px;color:#215f51} .row>*{max-width:100%}
 </style>
 <main>
 <header><a href="/">지원한눈 홈</a><a target="_blank" rel="noopener" href="https://cafe.naver.com/jiwonhannun">네이버 카페 열기 ↗</a></header>
 <h1>카페 원고 관리</h1>
 <p>자료를 확인하고 원고를 복사한 뒤 카페에 직접 등록하세요. 게시글 주소를 기록하면 같은 원고가 대기 목록에서 빠집니다.</p>
 <aside id="health" role="status">수집 결과를 확인하고 있습니다.</aside>
+<p id="stats"></p>
 <nav><button id="queue" aria-pressed="true">검수 대기</button><button id="history" aria-pressed="false">발행 이력</button><button id="refresh">새로고침</button></nav>
-<div class="row"><select id="kind" aria-label="유형"><option value="">전체 유형</option></select><input id="q" type="search" placeholder="사업명·지역·기관 검색" aria-label="검색"></div>
+<div class="row"><select id="kind" aria-label="유형"><option value="pending">미발행 신규</option><option value="">전체 유형</option></select><input id="q" type="search" placeholder="사업명·지역·기관 검색" aria-label="검색"></div>
 <p id="count" class="minor"></p>
 <div id="items"></div><button id="more" hidden>더 보기</button>
 <details><summary>이력 백업과 복원</summary>

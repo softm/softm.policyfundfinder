@@ -32,14 +32,32 @@ export async function refreshBizinfo({key,previous=[],lastSuccess=null,previousS
     // don't attempt to bypass it or switch modes after a credential rejection.
     const lastError=attempts.at(-1)?.error;
     const paginationOnly=number===2&&lastError?.code!=='HTTP_RATE_LIMITED';
-    const result=await collector(key,koreanDate(),undefined,undefined,{paginationOnly});
+    const day=koreanDate();
+    const result=await collector(key,day,undefined,undefined,{paginationOnly});
     if(!Number.isSafeInteger(result.expected)||result.expected<1||!Array.isArray(result.programs)||result.programs.length!==result.expected||new Set(result.programs.map(p=>p.id)).size!==result.expected)throw new CollectionError('COUNT_MISMATCH',{expected:result.expected,received:result.programs?.length});
-    return result;
+    // A seasonal rollover can legitimately shrink the feed. Compare actual IDs
+    // via a second request before replacing the previous successful snapshot.
+    const ids=new Set(result.programs.map(p=>p.id));
+    const removed=previous.filter(p=>!ids.has(p.id));
+    const change={previous:previous.length,removed:removed.length,
+      added:result.expected-previous.length+removed.length,
+      expired:removed.filter(p=>p.end&&p.end<day).length,
+      noEnd:removed.filter(p=>!p.end).length,
+      futureOrToday:removed.filter(p=>p.end&&p.end>=day).length};
+    if(previous.length>=100&&result.expected<=previous.length*0.7){
+      const check=await collector(key,day,undefined,undefined,{paginationOnly:result.mode!=='paged'});
+      const other=new Set(check.programs?.map(p=>p.id));
+      if(check.expected!==result.expected||check.programs?.length!==ids.size||
+          other.size!==ids.size||[...ids].some(id=>!other.has(id)))
+        throw new CollectionError('COUNT_RECHECK',{expected:result.expected,received:other.size});
+      change.confirmedBy=check.mode;
+    }
+    return {...result,change};
   },retryOptions);
   const base={lastAttempt:outcome.lastAttempt,attempts:outcome.attempts,recovered:outcome.recovered};
   if(outcome.result){
     const programs=outcome.result.programs.map(p=>({...p,sourceProvider:'bizinfo',detailAvailable:true}));
-    return {programs,state:{...base,status:'success',lastSuccess:outcome.lastAttempt,count:programs.length,expected:outcome.result.expected,retainedCount:0,mode:outcome.result.mode,consecutiveFailures:0,recovered:outcome.recovered||previousState?.status==='degraded'||previousState?.status==='failed',error:null}};
+    return {programs,state:{...base,status:'success',lastSuccess:outcome.lastAttempt,count:programs.length,expected:outcome.result.expected,retainedCount:0,mode:outcome.result.mode,change:outcome.result.change,consecutiveFailures:0,recovered:outcome.recovered||previousState?.status==='degraded'||previousState?.status==='failed',error:null}};
   }
   return {programs:previous,state:{...base,status:previous.length?'degraded':'failed',lastSuccess:lastSuccess??null,count:null,expected:null,retainedCount:previous.length,consecutiveFailures:(previousState?.consecutiveFailures||0)+1,error:outcome.error}};
 }

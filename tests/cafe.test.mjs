@@ -98,3 +98,46 @@ test('verified 32-shard catalogs → seed → changed, added, ignored archive �
     assert.ok(!JSON.stringify(a).includes('과거'));
   }finally{await rm(root,{recursive:true,force:true})}
 });
+
+import {pendingNew} from '../public/cafe/model.js';
+import {cardData} from '../public/cafe/card.js';
+test('code-only redeploy retains matching previous day queue read-only, never on mismatch or partial',()=>{
+  const state=run([p,q],start).state;
+  const stale={version:'v2',status:{...status(2),count:2}};
+  const result=computeFeed(stale,[p,q],state,at(3));
+  assert.equal(result.feed.readOnly,true);
+  assert.equal(result.feed.day,'2027-01-02');
+  assert.ok(result.feed.error);
+  assert.deepEqual(result.feed.events,state.feed.events);
+  assert.equal(result.state,undefined);
+  assert.equal(computeFeed({...stale,version:'another'},[p,q],state,at(3)).feed.events.length,0);
+  assert.equal(computeFeed({...stale,status:{...stale.status,bizinfoError:'failed'}},[p,q],state,at(3)).feed.events.length,0);
+});
+test('previously unseen notices survive D-3 and change, unrelated changes and posted IDs do not',()=>{
+  const day='2027-01-05';
+  const news=run([p,q],start,2).state;
+  const r=run([p,q],news,5);
+  const item=r.feed.events.find(e=>e.notice===q.id);
+  assert.equal(item.type,'D-3');
+  assert.deepEqual(r.feed.events.filter(e=>pendingNew(e,[],day)),[item]);
+  assert.ok(!pendingNew(item,[{key:q.id}],day));
+  assert.ok(!pendingNew({...item,hold:true},[],day));
+  assert.ok(!pendingNew({...item,notice:'PBLN_000000000128605'},[],day));
+  assert.ok(!pendingNew(item,[],'2027-01-09'));
+  const changed=run([p,{...q,target:'수정'}],r.state,6).feed.events.find(e=>e.notice===q.id);
+  assert.equal(changed.type,'변경');assert.ok(pendingNew(changed,[],'2027-01-06'));
+  assert.equal(pendingNew({...changed,newDay:undefined},[],day),false);
+});
+test('source-specific failures and mismatched counts block publication',()=>{
+  const source={status:'success',count:2,expected:2,lastSuccess:at(2).toISOString()};
+  const check=x=>sourceHealth({...status(2),sources:{bizinfo:source,npay:{...source,...x}}},at(2));
+  assert.equal(check({}),'');assert.ok(check({expected:3}));assert.ok(check({lastSuccess:at(1).toISOString()}));
+  assert.ok(check({status:'failed'}));
+});
+test('summary card keeps official period wording and handles old drafts',()=>{
+  const e={body:'공고상 기간  예산 소진시까지\n',agency:'상담센터'};
+  const card=cardData(e,'[신규][경기] 소상공인 보험료','2027-01-02');
+  assert.equal(card.category,'소상공인');assert.equal(card.period,'예산 소진시까지');
+  assert.equal(card.name,'[경기] 소상공인 보험료');
+  assert.equal(cardData({},'후계농업경영인','2027-01-02').period,'모집기관 공고에서 확인');
+});
