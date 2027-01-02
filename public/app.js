@@ -182,7 +182,44 @@ function compareDialog(){const list=compared.map(id=>programs.find(p=>p.id===id)
 function calendarDialog(){const list=state.saved.map(id=>programs.find(p=>p.id===id)).filter(p=>p?.end).sort((a,b)=>a.end.localeCompare(b.end));showDialog('관심사업 마감일',`<p class="dialog-subtitle">마감일을 캘린더에 추가하면 3일 전 알림을 요청할 수 있어요. 접수 시간과 조기 마감은 원문을 확인하세요.</p><div class="calendar-list">${list.length?list.map(p=>`<div class="portal-link"><div><strong>${e(p.title)}</strong><small>${p.end.replaceAll('-','.')} · ${deadline(p).label}</small></div><button class="btn soft small" data-action="ics" data-id="${p.id}">${icon('download','sm')}저장</button></div>`).join(''):'<div class="empty"><h3>마감일이 있는 관심사업이 없어요</h3><p>사업을 관심 저장하면 마감일을 모아볼 수 있습니다.</p></div>'}</div><p class="muted tiny spaced">예산 소진 시 종료되는 공고는 확정 마감일이 없어 여기에 표시하지 않습니다. 앱 자체 푸시 알림은 제공하지 않습니다.</p>`);}
 function dataDialog(){showDialog('데이터·개인정보 안내',`<h3 style="margin-top:0">서비스 성격과 공식 출처</h3><p><strong>지원한눈은 정부기관의 공식 앱이 아니며 정부·지자체·공공기관을 대표하거나 제휴·승인받은 서비스가 아닙니다.</strong> 공개된 지원사업 정보를 보기 쉽게 정리하고 각 제공기관의 공식 공고와 접수처로 연결하는 독립 서비스입니다.</p><a class="portal-link" href="https://www.bizinfo.go.kr/" target="_blank" rel="noopener noreferrer"><div><strong>기업마당 공식 공고</strong><small>중소벤처기업부·중소벤처기업진흥공단 운영 공식 출처</small></div>${icon('external','sm')}</a><h3>${dataState.mode==='live'?'공개 공고 통합 수집본':'공고 자료 불러오는 중'}</h3><p>${sourceLabel()}<br>기업마당 공고와 네이버 공개 전체 목록의 지난 공고까지 수집합니다. 원천 제공 건수와 중복 제거 통합 건수는 구분합니다. 수집 실패 시 이전 성공 자료를 유지합니다.</p><button class="btn soft spaced" data-action="data-connect">공고 갱신 상태 ${icon('arrow','sm')}</button><h3>추천 방식</h3><p>확인된 조건만 대조합니다. API 공고의 지역·분야는 검색 분류이며 실제 신청 자격을 뜻하지 않습니다. 지원 한도·상환·제외업종·선정 여부는 원문 확인이 필요합니다.</p><h3>내 정보 보관</h3><p>사업 프로필, 관심사업, 체크리스트, 메모는 이 브라우저에 보관합니다. 검색과 맞춤 조건 비교도 이 브라우저에서 처리합니다. 사업 정보와 메모를 서버로 전송하지 않습니다. 기기 간 개인 기록 동기화는 제공하지 않습니다.</p><h3>카카오 AdFit 광고</h3><p>광고 제공과 노출·클릭 측정을 위해 카카오가 IP 주소, 기기·브라우저 정보, 쿠키 등의 온라인 식별정보를 처리할 수 있습니다. 사업 프로필·관심사업·준비 메모는 광고 요청 항목으로 직접 전달하지 않습니다. 자세한 처리 내용은 개인정보처리방침에서 확인하세요.</p><a class="portal-link" href="/privacy.html"><div><strong>개인정보처리방침</strong><small>앱과 웹사이트의 데이터 처리 기준</small></div>${icon('chevron','sm')}</a><button class="text-btn spaced" data-action="guide">데이터 백업·이용 가이드 ${icon('arrow','sm')}</button>`);}
 
-function save(id){if(!known.has(id))return;const exists=state.saved.includes(id);state.saved=exists?state.saved.filter(x=>x!==id):[...state.saved,id];persist();render();renderResults();if(activeDetail)details(activeDetail);toast(exists?'관심 저장을 해제했습니다. 준비 기록은 보관됩니다.':'관심사업에 저장했습니다. 신청 준비에서 체크하세요.');}
+function updateSavedCount(){
+  const total=state.saved.length;
+  document.querySelector('.nav [data-view="saved"] .count').textContent=String(total);
+  const item=document.querySelector('.header-nav [data-view="saved"]');
+  const count=item.querySelector('.nav-count');
+  if(!total){count?.remove();return;}
+  const badge=count||document.createElement('span');
+  badge.className='nav-count';
+  badge.textContent=String(total);
+  if(!count)item.append(badge);
+}
+function save(button){
+  const id=button.dataset.id;
+  if(!known.has(id))return;
+  const exists=state.saved.includes(id);
+  state.saved=exists?state.saved.filter(x=>x!==id):[...state.saved,id];
+  persist();
+  updateSavedCount();
+  // The browse list keeps its current page, focus, expanded tags and ad slots.
+  if(view==='saved')renderResults(false);
+  else {
+    const title=button.closest('.program-card').querySelector('.card-title h3').textContent;
+    button.classList.toggle('selected',!exists);
+    button.setAttribute('aria-pressed',String(!exists));
+    button.setAttribute('aria-label',title+(exists?' 관심 저장':' 관심 저장 해제'));
+  }
+  toast(exists?'관심 저장을 해제했습니다. 준비 기록은 보관됩니다.':'관심사업에 저장했습니다. 신청 준비에서 체크하세요.');
+}
+function updateComparison(){
+  document.querySelectorAll('[data-compare]').forEach(input=>{
+    input.checked=compared.includes(input.dataset.compare);
+    input.closest('.program-card').classList.toggle('compared',input.checked);
+  });
+  document.querySelector('#compare-container').innerHTML=tray();
+  const headerCompare=document.querySelector('.header-compare');
+  headerCompare.disabled=compared.length<2;
+  headerCompare.querySelector('.count').textContent=String(compared.length);
+}
 function download(content,filename,type){const blob=new Blob([content],{type});const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),10000);}
 async function share(id){const p=programs.find(p=>p.id===id),u=new URL(location.href);u.search='';u.searchParams.set('notice',id);try{if(navigator.share){await navigator.share({title:p.title,text:'지원한눈 · '+p.benefit,url:u.href});}else{await navigator.clipboard.writeText(u.href);toast('공유 링크를 복사했습니다. 현재 앱은 소유자 비공개 배포입니다.');}}catch(err){if(err.name!=='AbortError')showDialog('공유 링크',`<p class="dialog-subtitle">링크를 복사해 보관하세요. 현재 앱은 소유자 비공개 배포입니다.</p><label class="field"><span class="field-label">공고 링크</span><input value="${e(u.href)}" readonly onclick="this.select()"></label>`);}}
 function closeDialog(){dialogLayers.closeParent();activeDetail=null;urlUpdate();}
@@ -205,7 +242,7 @@ document.addEventListener('click',async ev=>{
   else if(action==='new-profile')profileDialog(true);
   else if(action==='close')closeDialog();
   else if(action==='close-viewer')dialogLayers.closeViewer();
-  else if(action==='save')save(id);
+  else if(action==='save')save(b);
   else if(action==='show-results')showResults();
   else if(action==='toggle-tags'){
     const expanded=b.getAttribute('aria-expanded')!=='true';
@@ -244,7 +281,7 @@ document.addEventListener('click',async ev=>{
   else if(action==='purpose'){filters.purpose=b.dataset.value;document.querySelectorAll('[data-action="purpose"]').forEach(c=>{c.classList.toggle('active',c.dataset.value===filters.purpose);c.setAttribute('aria-pressed',String(c.dataset.value===filters.purpose));});renderResults();urlUpdate();}
   else if(action==='toggle-filters')setFiltersOpen(b.getAttribute('aria-expanded')!=='true');
   else if(action==='reset-filters'){const scrollY=appScrollPosition().y;filters={...metricFilters('all'),status:'current'};pendingMetricFeedback=null;pendingTagFeedback=null;syncSearchControls();document.querySelector('#tag-filter').innerHTML='';urlUpdate();renderResults();scrollApp({top:scrollY,behavior:'instant'});toast('조회 조건을 초기화했습니다.');}
-  else if(action==='compare-clear'){compared=[];render();renderResults();}
+  else if(action==='compare-clear'){compared=[];updateComparison();}
   else if(action==='compare-open')compareDialog();
   else if(action==='calendar')calendarDialog();
   else if(action==='data-info')dataDialog();
@@ -268,7 +305,12 @@ document.addEventListener('input',ev=>{if(ev.target.id==='query'){filters.query=
 document.addEventListener('change',async ev=>{const t=ev.target;
   if(t.id==='profile-switch'){state.activeProfile=t.value;persist();render();renderResults();}
   if(['filter-region','filter-type','filter-subcategory','filter-status','sort','matched-only'].includes(t.id)){const key={'filter-region':'region','filter-type':'type','filter-subcategory':'subcategory','filter-status':'status',sort:'sort','matched-only':'matched'}[t.id];filters[key]=t.id==='matched-only'?t.checked:t.value;renderResults();urlUpdate();}
-  if(t.dataset.compare){const id=t.dataset.compare;if(t.checked&&compared.length>=3){t.checked=false;toast('한 번에 최대 3개 사업을 비교할 수 있어요.');return;}compared=t.checked?[...new Set([...compared,id])]:compared.filter(x=>x!==id);document.querySelector('#compare-container').innerHTML=tray();const headerCompare=document.querySelector('.header-compare');if(headerCompare){headerCompare.disabled=compared.length<2;headerCompare.querySelector('.count').textContent=String(compared.length);}renderResults();}
+  if(t.dataset.compare){
+    const id=t.dataset.compare;
+    if(t.checked&&compared.length>=3){t.checked=false;toast('한 번에 최대 3개 사업을 비교할 수 있어요.');return;}
+    compared=t.checked?[...new Set([...compared,id])]:compared.filter(x=>x!==id);
+    updateComparison();
+  }
   if(t.dataset.recordStatus){const id=t.dataset.recordStatus;state.records[id]={...record(id),status:t.value};persist();toast('신청 상태를 저장했습니다.');}
   if(t.dataset.check){const id=t.dataset.id,r=record(id);state.records[id]={...r,checks:t.checked?[...new Set([...r.checks,t.dataset.check])]:r.checks.filter(c=>c!==t.dataset.check)};persist();render();}
   if(t.id==='import-file'){const file=t.files?.[0];if(!file)return;if(file.size>1000000){toast('1MB 이하의 지원한눈 백업 파일을 선택하세요.');return;}try{const data=JSON.parse(await file.text());if(data.schema!=='jiwonhannun-v1')throw Error('지원한눈 백업 파일이 아닙니다.');const next=normalizeStore(data);if(!window.confirm('현재 기록을 백업 파일의 기록으로 교체할까요?'))return;state=next;persist();render();toast('백업 기록을 가져왔습니다.');}catch(err){toast('가져오기 실패: '+err.message);}}
