@@ -63,3 +63,16 @@ test('다운로드로 반환된 공식 PDF를 인라인으로 제공하고 임�
   const invalid=await pdfPreview(file,async()=>new Response('<html>Not PDF</html>'));assert.equal(invalid.status,422);
   const huge=await pdfPreview(file,async()=>new Response('x',{headers:{'Content-Length':String(21*1024*1024)}}));assert.equal(huge.status,413);
 });
+
+test('cards collapse only extra tags and keep every unique link available in details',()=>{
+  const base='https://policyfundfinder.designboard.net/';
+  const program={tags:['#창업','창업','서울','수출','R&D','<지원>']};
+  const card=renderTagLinks(program,base,'수출',3);
+  assert.equal((card.match(/data-action="tag"/g)||[]).length,5);
+  assert.equal((card.match(/extra-tag/g)||[]).length,2);
+  assert.match(card,/data-action="toggle-tags" aria-expanded="false" data-more="\+2개"/);
+  assert.match(card,/selected/);
+  assert.match(card,/&lt;지원&gt;/);
+  assert.doesNotMatch(renderTagLinks(program,base),/extra-tag|toggle-tags/);
+  assert.doesNotMatch(renderTagLinks({tags:['서울','부산','수출']},base,'',3),/toggle-tags/);
+});
